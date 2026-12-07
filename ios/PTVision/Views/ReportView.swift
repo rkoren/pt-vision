@@ -1,4 +1,4 @@
-// [REVIEW] Screen 5: the report as a document, plus PDF/CSV export helpers.
+// Screen 5: the report as a document, plus PDF/CSV export helpers.
 
 import Charts
 import SwiftUI

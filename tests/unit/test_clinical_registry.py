@@ -21,6 +21,9 @@ def test_protocols_reference_registered_names_and_norms() -> None:
             if m.norm:
                 assert m.norm in norms
                 assert norms[m.norm].metric == m.name
+            for cid in m.cutoffs:
+                assert cid in norms and norms[cid].metric == m.name
+                assert norms[cid].coverage("cutoff") is not None, f"{cid} has no cutoff rows"
         assert p.source_sha256
 
 
@@ -50,10 +53,10 @@ def test_norm_comparison_statements() -> None:
     c3 = compare(m, "sts_5x_bohannon2006", Subject())
     assert not c3.applicable and "age not recorded" in c3.statement
     fast = m.model_copy(update={"value": 9.0})
-    assert (
-        "faster than or equal to"
-        in compare(fast, "sts_5x_bohannon2006", Subject(age_years=65)).statement
-    )
+    c4 = compare(fast, "sts_5x_bohannon2006", Subject(age_years=65))
+    assert "faster than the reference mean" in c4.statement and c4.verdict == "not_worse"
+    assert c.verdict == "worse" and c.age_used == 72 and (c.age_lo, c.age_hi) == (70, 79)
+    assert c2.verdict == c3.verdict == "not_compared"
 
 
 def test_unknown_protocol_raises() -> None:

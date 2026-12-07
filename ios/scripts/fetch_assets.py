@@ -1,4 +1,4 @@
-"""[REVIEW] Put the pose models and demo clips the iOS app bundles into PTVision/Resources.
+"""Put the pose models and demo clips the iOS app bundles into PTVision/Resources.
 
 They stay out of git: the models come from the same pinned, checksummed archives and cache as
 `ptv models pull` (through the package's model manager), and the clips are copies of files already

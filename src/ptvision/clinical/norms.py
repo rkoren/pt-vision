@@ -1,4 +1,4 @@
-"""Normative reference lookup"""
+"""Reference lookup to determine normal vs flagged"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from importlib import resources
 from typing import Literal
 
-from ptvision.clinical.metrics.base import Metric, NormComparison
+from ptvision.clinical.metrics.base import Metric, NormComparison, Verdict
 from ptvision.trials.models import Subject
 
 
@@ -32,6 +32,13 @@ class NormTable:
     citation: str
     note: str
     rows: tuple[NormRow, ...]
+    label: str = ""
+
+    def coverage(self, statistic: str = "mean") -> tuple[int, int] | None:
+        rows = [r for r in self.rows if r.statistic == statistic]
+        if not rows:
+            return None
+        return min(r.age_lo for r in rows), max(r.age_hi for r in rows)
 
     def lookup(self, age: int, sex: str | None, statistic: str = "mean") -> NormRow | None:
         sex = sex or "all"
@@ -72,8 +79,43 @@ def load_norms() -> dict[str, NormTable]:
             citation=meta["citation"],
             note=meta.get("note", ""),
             rows=tuple(rows),
+            label=meta.get("label", ""),
         )
     return tables
+
+
+def judge(
+    value: float,
+    reference: float,
+    error: float | None,
+    direction: Literal["higher_is_worse", "lower_is_worse"],
+) -> Verdict:
+    """Worse only when beyond the reference by more than the measurement error"""
+    margin = abs(error) if error is not None else 0.0
+    beyond = value - reference if direction == "higher_is_worse" else reference - value
+    if beyond > margin:
+        return "worse"
+    if beyond >= -margin:
+        return "within_error"
+    return "not_worse"
+
+
+def _direction(table: NormTable) -> Literal["higher_is_worse", "lower_is_worse"]:
+    return "lower_is_worse" if table.direction == "lower_is_worse" else "higher_is_worse"
+
+
+def _relation(verdict: Verdict, metric: Metric) -> str:
+    timed = metric.units == "s"
+    if verdict == "worse":
+        return "slower than" if timed else "beyond"
+    if verdict == "within_error":
+        return "within measurement error of"
+    return "faster than" if timed else "within"
+
+
+def _ages(row: NormRow) -> str:
+    sex = "" if row.sex == "all" else f", {row.sex}"
+    return f"ages {row.age_lo}–{row.age_hi}{sex}"
 
 
 def compare(
@@ -81,52 +123,121 @@ def compare(
     norm_id: str,
     subject: Subject,
     tables: dict[str, NormTable] | None = None,
+    *,
+    trusted: bool = True,
 ) -> NormComparison:
+    """The measurement against the reference mean for the subject's age band"""
     tables = tables or load_norms()
     table = tables[norm_id]
-    direction: Literal["higher_is_worse", "lower_is_worse"] = (
-        "lower_is_worse" if table.direction == "lower_is_worse" else "higher_is_worse"
-    )
 
-    def nc(statement: str, *, row: NormRow | None, applicable: bool) -> NormComparison:
+    def nc(statement: str, *, row: NormRow | None, verdict: Verdict) -> NormComparison:
         return NormComparison(
             metric=metric.name,
             norm_id=norm_id,
             population=table.population,
-            statistic=row.statistic if row else "mean",
+            statistic="mean",
             reference_value=row.value if row else None,
             units=metric.units,
-            direction=direction,
+            direction=_direction(table),
             statement=statement,
             citation=table.citation,
-            applicable=applicable,
+            applicable=verdict != "not_compared",
+            verdict=verdict,
+            label=table.label or "reference mean",
+            age_used=subject.age_years,
+            sex_used=subject.sex,
+            age_lo=row.age_lo if row else None,
+            age_hi=row.age_hi if row else None,
         )
 
     if metric.value is None:
-        return nc("Metric not available; no comparison made.", row=None, applicable=False)
+        return nc("Metric not available; no comparison made.", row=None, verdict="not_compared")
+    if not trusted:
+        return nc(
+            "Not compared: the filming checks reject this timing.", row=None, verdict="not_compared"
+        )
     if subject.age_years is None:
-        return nc("No reference band: subject age not recorded.", row=None, applicable=False)
+        return nc("No reference band: subject age not recorded.", row=None, verdict="not_compared")
     row = table.lookup(subject.age_years, subject.sex)
     if row is None:
-        lo = min(r.age_lo for r in table.rows)
-        hi = max(r.age_hi for r in table.rows)
+        lo, hi = table.coverage() or (0, 0)
         return nc(
             f"No reference band for age {subject.age_years} in this table (covers {lo}–{hi} y).",
             row=None,
-            applicable=False,
+            verdict="not_compared",
         )
-    diff = float(metric.value) - row.value
-    worse = diff > 0 if direction == "higher_is_worse" else diff < 0
-    if metric.units == "s":
-        rel = "slower than" if worse else "faster than or equal to"
-    else:
-        rel = "above" if diff > 0 else "at or below"
+    verdict = judge(float(metric.value), row.value, metric.error, _direction(table))
     err = ""
     if metric.error is not None:
         err = f" (measurement resolution ±{metric.error:.2f} {metric.units})"
-    sex_txt = "" if row.sex == "all" else f", {row.sex}"
     statement = (
-        f"{metric.formatted()} is {rel} the reference mean of {row.value:g} {row.units} "
-        f"for ages {row.age_lo}–{row.age_hi}{sex_txt}{err}. {table.note}"
+        f"{metric.formatted()} is {_relation(verdict, metric)} the reference mean of "
+        f"{row.value:g} {row.units} for {_ages(row)}{err}. {table.note}"
     ).strip()
-    return nc(statement, row=row, applicable=True)
+    return nc(statement, row=row, verdict=verdict)
+
+
+def compare_cutoff(
+    metric: Metric,
+    cutoff_ids: list[str],
+    subject: Subject,
+    tables: dict[str, NormTable] | None = None,
+    *,
+    trusted: bool = True,
+) -> NormComparison | None:
+    """The measurement against a cutoff for the subject's age"""
+    if not cutoff_ids:
+        return None
+    tables = tables or load_norms()
+    found: tuple[NormTable, NormRow] | None = None
+    if subject.age_years is not None:
+        for cid in cutoff_ids:
+            row = tables[cid].lookup(subject.age_years, subject.sex, statistic="cutoff")
+            if row is not None:
+                found = (tables[cid], row)
+                break
+    table, row = found if found else (tables[cutoff_ids[0]], None)
+    label = table.label or "reference cutoff"
+
+    def nc(statement: str, verdict: Verdict) -> NormComparison:
+        return NormComparison(
+            metric=metric.name,
+            norm_id=table.norm_id,
+            population=table.population,
+            statistic="cutoff",
+            reference_value=row.value if row else None,
+            units=metric.units,
+            direction=_direction(table),
+            statement=statement,
+            citation=table.citation,
+            applicable=verdict != "not_compared",
+            verdict=verdict,
+            label=label,
+            age_used=subject.age_years,
+            sex_used=subject.sex,
+            age_lo=row.age_lo if row else None,
+            age_hi=row.age_hi if row else None,
+        )
+
+    if metric.value is None:
+        return nc("Metric not available; not compared with a cutoff.", "not_compared")
+    if not trusted:
+        return nc(
+            "Not compared with a cutoff: the filming checks reject this timing.", "not_compared"
+        )
+    if subject.age_years is None:
+        return nc("Not compared with a cutoff: age not entered.", "not_compared")
+    if row is None:
+        spans = [c for c in (tables[cid].coverage("cutoff") for cid in cutoff_ids) if c]
+        covered = ", ".join(f"{lo}–{hi}" for lo, hi in spans)
+        return nc(
+            f"No cutoff for age {subject.age_years} (cutoffs cover ages {covered}).",
+            "not_compared",
+        )
+    verdict = judge(float(metric.value), row.value, metric.error, _direction(table))
+    unit = f" {row.units}" if row.units else ""
+    statement = (
+        f"{metric.formatted()} is {_relation(verdict, metric)} the {label} of "
+        f"{row.value:g}{unit} for {_ages(row)}. {table.note}"
+    ).strip()
+    return nc(statement, verdict)

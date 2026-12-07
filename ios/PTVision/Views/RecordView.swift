@@ -1,4 +1,4 @@
-// [REVIEW] Screen 2: live camera (or the sample clip) with pt-vision's pose model running per
+// Screen 2: live camera (or the sample clip) with pt-vision's pose model running per
 // frame. The skeleton, joint angles, filming checks and the stand counter are all live.
 
 import SwiftUI

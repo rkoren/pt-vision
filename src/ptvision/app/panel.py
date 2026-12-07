@@ -262,7 +262,7 @@ class SidePanel(QWidget):
         self.metrics.resizeRowsToContents()
         self.metrics.setMinimumHeight(min(320, 28 * (len(session.metrics) + 1) + 4))
         applicable = [n for n in session.norms if n.applicable]
-        self.norm_label.setText(applicable[0].statement if applicable else "")
+        self.norm_label.setText("\n\n".join(n.statement for n in applicable))
 
         for ev in session.events:
             item = QListWidgetItem(f"{ev.text}   f {ev.frame}   {ev.frame / session.fps:.2f} s")

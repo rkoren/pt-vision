@@ -108,7 +108,7 @@ class OpenCapTrial(LabTrial):
         out["trunk_lean"] = -(df["pelvis_tilt"] + df["lumbar_extension"]).to_numpy(dtype=np.float64)
         return out[["time", *JOINT_ANGLE_COLUMNS]]
 
-    # [REVIEW] camera calibration loader (orientation chain checked on every camera, see G above)
+    # camera calibration loader (orientation chain checked on every camera, see G above)
     def camera_calibration(self, camera: int) -> CameraCalibration | None:
         video = self.videos.get(camera)
         if video is None:
@@ -193,7 +193,7 @@ def trials(
     return out
 
 
-# [REVIEW] restricted unpickler for the downloaded calibration files
+# restricted unpickler for the downloaded calibration files
 _NUMPY_GLOBALS = frozenset(
     {
         ("numpy.core.multiarray", "_reconstruct"),

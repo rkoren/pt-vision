@@ -1,4 +1,4 @@
-// [REVIEW] App icon generator, not part of the app target.
+// App icon generator, not part of the app target.
 // Renders the ptvision app icon (1024×1024, opaque) with CoreGraphics.
 // Usage: swift make_icon.swift <out.png> [dark|tinted]
 import AppKit

@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,7 @@ class JobSpec:
     det_frequency: int | None = None
     subject: Subject | None = None
     max_height: int | None = None
+    metric_params: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def is_pose_only(self) -> bool:
@@ -136,6 +137,7 @@ class PipelineWorker(QThread):
             overlay=False,
             subject=spec.subject,
             max_height=spec.max_height,
+            metric_params=spec.metric_params,
         )
         try:
             if spec.is_pose_only:

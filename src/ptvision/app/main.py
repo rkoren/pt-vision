@@ -7,8 +7,18 @@ import sys
 import traceback
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Literal
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+    QUrl,
+)
 from PySide6.QtGui import (
     QAction,
     QDesktopServices,
@@ -208,6 +218,9 @@ class MainWindow(QMainWindow):
         self.transport.speedRequested.connect(self._cycle_speed)
         self.cards.seekRequested.connect(self._scrub)
         self.cards.report_button.clicked.connect(self.open_report)
+        self.cards.knees.thresholdChanged.connect(self._on_knee_threshold)
+        self.cards.knees.resetRequested.connect(self._reset_knee_threshold)
+        self.cards.knees.updateReportRequested.connect(self._update_knee_report)
 
     def set_details(self, on: bool) -> None:
         """Details: the angle timeline under the video, and the settings panel in place of the
@@ -386,6 +399,87 @@ class MainWindow(QMainWindow):
             out_dir,
             subject=self.drop_page.subject(),
             max_height=self.drop_page.selected_max_height(),
+            metric_params=self._metric_params(),
+        )
+
+    KNEE_THRESHOLD_KEY = "knees/min_ratio"
+
+    @staticmethod
+    def _prefs() -> QSettings:
+        return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "ptvision", "app")
+
+    def saved_knee_threshold(self) -> float | Literal["off"] | None:
+        """The PT's knee threshold, used for every clip analyzed in the app; None: the
+        protocol's."""
+        raw = self._prefs().value(self.KNEE_THRESHOLD_KEY)
+        if raw is None or raw == "":
+            return None
+        if raw == "off":
+            return "off"
+        try:
+            return float(str(raw))
+        except ValueError:
+            return None
+
+    def _metric_params(self) -> dict[str, dict[str, Any]]:
+        threshold = self.saved_knee_threshold()
+        if threshold is None:
+            return {}
+        return {"knee_alignment": {"min_ratio": None if threshold == "off" else threshold}}
+
+    def _on_knee_threshold(self, threshold: float | Literal["off"]) -> None:
+        """The PT tried a threshold on the knee card: re-judge on screen and remember it."""
+        s = self._session
+        if s is None:
+            return
+        prefs = self._prefs()
+        if threshold == s.knee_default_threshold:
+            prefs.remove(self.KNEE_THRESHOLD_KEY)  # the protocol's own value is not an override
+        else:
+            prefs.setValue(
+                self.KNEE_THRESHOLD_KEY, "off" if threshold == "off" else float(threshold)
+            )
+        prefs.sync()
+        s.set_knee_threshold(threshold)
+        self._refresh_knees()
+
+    def _reset_knee_threshold(self) -> None:
+        s = self._session
+        prefs = self._prefs()
+        prefs.remove(self.KNEE_THRESHOLD_KEY)
+        prefs.sync()
+        if s is None:
+            return
+        s.set_knee_threshold(
+            s.knee_default_threshold if s.knee_default_threshold is not None else "off"
+        )
+        self._refresh_knees()
+
+    def _refresh_knees(self) -> None:
+        s = self._session
+        if s is None:
+            return
+        self.cards.refresh_knees(s)
+        t = self._player.frame if self._player is not None else 0
+        self.view.skeleton.update()
+        self.view.set_knee(s.knee_at(t))
+
+    def _update_knee_report(self) -> None:
+        """Analyze the open trial again with the PT's threshold: a new run (the old one is kept),
+        reusing its keypoints, so it takes seconds."""
+        s = self._session
+        if s is None or s.protocol is None:
+            return
+        src = s.protocol.source_path
+        protocol = s.protocol.id if not src or src.startswith("builtin:") else src
+        self.start_job(
+            JobSpec(
+                s.trial.path,
+                protocol,
+                None,
+                subject=s.capture.subject,
+                metric_params=self._metric_params(),
+            )
         )
 
     def open_sample(self, name: str | None = None) -> None:
@@ -477,13 +571,17 @@ class MainWindow(QMainWindow):
             self.notify("Couldn't open that trial", str(e), details=traceback.format_exc())
             return
         self.close_trial()
+        saved = self.saved_knee_threshold()
+        if saved is not None:  # the PT's threshold, shown even on runs analyzed before it was set
+            session.set_knee_threshold(saved)
         self._session = session
         self._player = Player(session.n_frames, session.fps, self)
         self._player.frameChanged.connect(self._on_frame)
         self._player.playingChanged.connect(self._on_playing)
         self._player.rateChanged.connect(self.transport.set_rate)
         self.view.set_session(session, source)
-        self.view.set_angle_names(session.default_angle_names())
+        knee_chip = ["knee_gap"] if session.has_knee_view else []
+        self.view.set_angle_names(session.default_angle_names() + knee_chip)
         self._show_clock = session.test_window is not None and (
             session.primary_metric is not None and session.primary_metric.units == "s"
         )
@@ -567,6 +665,7 @@ class MainWindow(QMainWindow):
         values = s.angle_readout(t)
         self.panel.set_readout(values)
         self.view.set_angles(values)
+        self.view.set_knee(s.knee_at(t))
         self.view.set_badge(s.rep_label(t))
         clock = s.test_clock(t) if self._show_clock else None
         done = s.test_window is not None and t >= s.test_window[1]

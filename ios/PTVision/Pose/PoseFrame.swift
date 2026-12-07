@@ -1,4 +1,4 @@
-// [REVIEW] Halpe-26 layout and the angle maths, ported from pt-vision
+// Halpe-26 layout and the angle maths, ported from pt-vision
 // (pose/layout.py HALPE26, kinematics/angles.py, kinematics/view.py thresholds).
 
 import CoreGraphics

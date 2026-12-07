@@ -10,7 +10,13 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from ptvision.clinical.protocol import Protocol
-from ptvision.kinematics.view import OBLIQUE_MAX_RATIO, SAGITTAL_MAX_RATIO, view_ratio
+from ptvision.kinematics.knees import MIN_VIEW_DEG, KneeAlignment
+from ptvision.kinematics.view import (
+    OBLIQUE_MAX_RATIO,
+    SAGITTAL_MAX_RATIO,
+    estimate_view_shoulders,
+    view_ratio,
+)
 from ptvision.pose.track import PoseTrack
 from ptvision.trials.models import CameraCapture
 
@@ -39,6 +45,17 @@ class QualityReport(BaseModel):
         return [c for c in self.checks if c.status == "warn"]
 
 
+TIMING_CHECKS = frozenset({"test_truncated", "repetition_count"})
+
+
+def timing_trusted(quality: QualityReport | None) -> bool:
+    """False when a check that the timing depends on failed. Shared by the pipeline (no
+    reference comparison or flag for an untrusted time) and the result screen."""
+    if quality is None:
+        return True
+    return not any(c.name in TIMING_CHECKS and c.status == "fail" for c in quality.checks)
+
+
 def _mk(
     name: str,
     ok: bool,
@@ -58,8 +75,13 @@ def _mk(
     )
 
 
-def _view_check(ratio: float, want_sagittal: bool, wanted: str) -> QualityCheck:
-    """three-band view check"""
+def _view_check(
+    ratio: float, want_sagittal: bool, wanted: str, toward_front: bool | None = None
+) -> QualityCheck:
+    """Three-band view check. For a side-view protocol, an oblique camera turned toward
+    the person's front passes: that is what the capture guide asks for (both knees in view), and the
+    range where the view correction was checked against lab motion capture (OpenCap, phones
+    20-30° toward the front)"""
     if ratio < SAGITTAL_MAX_RATIO:
         looks = "sagittal"
     elif ratio < OBLIQUE_MAX_RATIO:
@@ -71,11 +93,15 @@ def _view_check(ratio: float, want_sagittal: bool, wanted: str) -> QualityCheck:
         if looks == "sagittal":
             status: Status = "pass"
             msg = f"side view as the protocol expects ({detail})"
+        elif looks == "oblique" and toward_front:
+            status = "pass"
+            msg = f"side view turned toward the person's front, as the guide asks ({detail})"
         elif looks == "oblique":
             status = "warn"
             msg = (
-                f"camera is off the side axis ({detail}); timings are usable, joint angles are "
-                "less reliable. Aim the camera perpendicular to the person's side."
+                f"camera is off the side axis, behind the person's side ({detail}); timings are "
+                "usable, joint angles are less reliable. Film from the side, turned about 30° "
+                "toward the person's front."
             )
         else:
             status = "fail"
@@ -219,7 +245,8 @@ def check_track(
     ratio = view_ratio(track, person)
     if ratio is not None:
         want_sagittal = protocol.capture.view in ("sagittal", "sagittal_left", "sagittal_right")
-        out.append(_view_check(ratio, want_sagittal, protocol.capture.view))
+        front = estimate_view_shoulders(track, person).toward_front
+        out.append(_view_check(ratio, want_sagittal, protocol.capture.view, front))
 
     # Left/right ordering instability of lower-limb keypoints
     pairs = [("LHip", "RHip"), ("LKnee", "RKnee"), ("LAnkle", "RAnkle")]
@@ -247,6 +274,23 @@ def check_track(
             )
         )
     return out
+
+
+def check_knees(ka: KneeAlignment) -> QualityCheck:
+    """Whether the knees could be judged for caving inward"""
+    theta = f"camera about {ka.theta_deg:.0f}° off the side" if ka.theta_deg is not None else ""
+    return QualityCheck(
+        name="knee_alignment_view",
+        status="pass" if ka.assessable else "warn",
+        value=ka.theta_deg,
+        threshold=MIN_VIEW_DEG,
+        message=(
+            f"both knees and ankles in view ({theta})"
+            if ka.assessable
+            else f"knees not assessed: {ka.reason}. Film from the side turned about 30° toward "
+            "the person's front, with both knees in view."
+        ),
+    )
 
 
 def check_multi_person(full_track: PoseTrack) -> list[QualityCheck]:

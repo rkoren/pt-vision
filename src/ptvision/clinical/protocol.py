@@ -70,6 +70,7 @@ class MetricSpec(BaseModel):
     name: str
     primary: bool = False
     norm: str | None = None
+    cutoffs: list[str] = Field(default_factory=list)
     params: dict[str, Any] = Field(default_factory=dict)
 
 

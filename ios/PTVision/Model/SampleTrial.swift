@@ -1,4 +1,4 @@
-// [REVIEW] Prototype data model. The sample trial reproduces the summary numbers from
+// Prototype data model. The sample trial reproduces the summary numbers from
 // pt-vision's bundled sts_side demo run; per-rep times and angle curves are synthetic.
 
 import Foundation

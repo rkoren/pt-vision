@@ -1,4 +1,4 @@
-// [REVIEW] Two on-device pose backends behind one protocol:
+// Two on-device pose backends behind one protocol:
 // - RTMPoseEstimator: pt-vision's own models (YOLOX-tiny person detector + RTMPose-s Halpe-26,
 //   MMPose, Apache-2.0) run with ONNX Runtime. Pre/post-processing mirrors rtmlib 0.0.16
 //   (BGR input, letterbox 114 padding, 1.25 bbox padding, affine crop, SimCC argmax / 2).

@@ -141,6 +141,87 @@ def synthetic_sts_track(
     return track, tl
 
 
+def synthetic_sts_track_3d(
+    tl: StsTimeline | None = None,
+    *,
+    theta_deg: float = 30.0,
+    facing: int = 1,
+    valgus_cm: dict[int, float] | None = None,
+    stance_half_cm: float = 12.0,
+    image_size: tuple[int, int] = (854, 480),
+    noise_px: float = 0.0,
+    seed: int = 0,
+) -> tuple[PoseTrack, StsTimeline]:
+    """A sit-to-stand built in 3D (cm: forward, left, up) and filmed orthographically
+    from the person's side, turned `theta_deg` toward their front (negative: toward their back).
+
+    Image x = facing·cos θ·forward + sin θ·left, so the left shoulder shows to the right of the
+    right one when the camera is toward the front, whichever way the person faces (the view
+    code's convention). `valgus_cm` moves both knees inward by that many cm at the middle of the
+    rise and the descent of the given 0-based repetitions. Shoulder breadth is 0.899 of trunk
+    length (Drillis & Contini), so the shoulder estimate reads θ correctly."""
+    tl = tl or StsTimeline()
+    h, lean_deg = tl.build()
+    rng = np.random.default_rng(seed)
+    T = len(h)
+    valgus = np.zeros(T)
+    for r, cm in (valgus_cm or {}).items():
+        spans = [(tl.seat_off[r], tl.stand_reached[r])]
+        if r < len(tl.descent_start):
+            spans.append((tl.descent_start[r], tl.seated_return[r]))
+        for a, b in spans:  # inward at mid-rise and mid-descent
+            bump = cm * np.sin(np.pi * np.arange(b - a) / (b - a))
+            valgus[a:b] = np.maximum(valgus[a:b], bump)
+
+    lean = np.radians(lean_deg)
+    trunk = 50.0
+    pts: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}  # forward, left, up
+
+    def put(
+        name: str, fwd: np.ndarray | float, left: np.ndarray | float, up: np.ndarray | float
+    ) -> None:
+        pts[name] = (
+            np.broadcast_to(np.asarray(fwd, float), (T,)),
+            np.broadcast_to(np.asarray(left, float), (T,)),
+            np.broadcast_to(np.asarray(up, float), (T,)),
+        )
+
+    pel_f, pel_u = 12.0 * h, 45.0 + 45.0 * h
+    neck_f, neck_u = pel_f + trunk * np.sin(lean), pel_u + trunk * np.cos(lean)
+    put("Hip", pel_f, 0.0, pel_u)
+    put("Neck", neck_f, 0.0, neck_u)
+    put("Head", neck_f + 3, 0.0, neck_u + 14)
+    put("Nose", neck_f + 11, 0.0, neck_u + 12)
+    knee_f, knee_u = 45.0 - 10.0 * h, 47.0 + 3.0 * h
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        put(f"{side}Hip", pel_f, sgn * 9.0, pel_u)
+        put(f"{side}Knee", knee_f, sgn * (stance_half_cm - valgus), knee_u)
+        put(f"{side}Ankle", 45.0, sgn * stance_half_cm, 8.0)
+        put(f"{side}Heel", 39.0, sgn * stance_half_cm, 2.0)
+        put(f"{side}BigToe", 61.0, sgn * (stance_half_cm - 2), 2.0)
+        put(f"{side}SmallToe", 58.0, sgn * (stance_half_cm + 3), 2.0)
+        put(f"{side}Shoulder", neck_f, sgn * 0.899 * trunk / 2, neck_u - 4)
+        put(f"{side}Elbow", neck_f + 14, sgn * 14.0, neck_u - 22)
+        put(f"{side}Wrist", neck_f + 18, -sgn * 10.0, neck_u - 12)
+        put(f"{side}Eye", neck_f + 10, sgn * 3.0, neck_u + 15)
+        put(f"{side}Ear", neck_f + 2, sgn * 7.0, neck_u + 13)
+
+    th = np.radians(theta_deg)
+    scale, x0, y0 = 2.6, 380.0, 462.0
+    coords = np.full((T, 1, HALPE26.n, 2), np.nan, dtype=np.float32)
+    score = np.full((T, 1, HALPE26.n), 0.9, dtype=np.float32)
+    for name, (f, lft, u) in pts.items():
+        k = HALPE26.index(name)
+        coords[:, 0, k, 0] = x0 + scale * (facing * np.cos(th) * f + np.sin(th) * lft)
+        coords[:, 0, k, 1] = y0 - scale * u
+    if noise_px > 0:
+        coords += rng.normal(0, noise_px, coords.shape).astype(np.float32)
+    track = PoseTrack(
+        HALPE26, tl.fps, coords, score, np.array([0], dtype=np.int16), image_size=image_size
+    )
+    return track, tl
+
+
 # ---------------------------------------------------------------------------------------------
 # Test doubles for the pipeline
 # ---------------------------------------------------------------------------------------------

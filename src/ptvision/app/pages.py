@@ -1,4 +1,4 @@
-"""[REVIEW] The pre-viewer pages (drop page + progress page), laid out like the iPhone prototype's
+"""The pre-viewer pages (drop page + progress page), laid out like the iPhone prototype's
 Start and Processing screens (ios/PTVision/Views/StartView.swift, ProcessingView.swift)."""
 
 from __future__ import annotations

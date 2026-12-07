@@ -100,3 +100,82 @@ def test_analyze_30s_variant(tmp_path: Path) -> None:
     )
     by_name = {m.name: m for m in res.metrics}
     assert by_name["chair_stand_count_30s"].value == 8
+
+
+def test_analyze_flags_knees_caving_inward(tmp_path: Path) -> None:
+    """Phone turned 30° toward the front, knees coming in on reps 2 and 4."""
+    from tests.synthetic import synthetic_sts_track_3d
+
+    track, tl = synthetic_sts_track_3d(theta_deg=30.0, valgus_cm={1: 6.0, 3: 6.0}, noise_px=1.0)
+    video = tmp_path / "knees.mp4"
+    synth_video(video, track.n_frames / tl.fps, tl.fps)
+    res = analyze(
+        video,
+        AnalyzeOptions(protocol="sts_5x", out_dir=tmp_path / "trial", overlay=False),
+        backend=FakeBackend(track),
+    )
+    checks = {c.name: c for c in res.quality.checks}
+    assert checks["camera_view"].status == "pass"  # turned toward the front, as the guide asks
+    assert checks["knee_alignment_view"].status == "pass"
+    knee = next(m for m in res.metrics if m.name == "knee_alignment")
+    # the protocol's provisional threshold (0.6) marks the two caving repetitions and only those
+    assert knee.tier == 3 and knee.threshold == 0.6 and knee.flagged_events == [1, 3]
+    assert knee.per_event is not None and len(knee.per_event) == 5
+    low = sorted(range(5), key=lambda i: knee.per_event[i])[:2]  # type: ignore[index]
+    assert sorted(low) == [1, 3] and knee.value == pytest.approx(0.5, abs=0.08)
+    assert knee.note is not None and "reps 2 and 4" in knee.note and "Provisional" in knee.note
+    assert "Provisional threshold" in res.report_html.read_text()
+    # the viewer's series: the ratio only where repetitions are judged, and their index
+    knees = read_json(res.run.path / "knees.json")
+    assert knees["assessable"] and len(knees["kasr"]) == len(knees["rep"]) == track.n_frames
+    judged = [i for i, r in enumerate(knees["rep"]) if r >= 0]
+    assert judged and all(knees["kasr"][i] is not None for i in judged)
+    assert all(knees["kasr"][i] is None for i, r in enumerate(knees["rep"]) if r < 0)
+    assert min(knees["kasr"][i] for i in judged) == pytest.approx(min(knee.per_event), abs=0.01)
+
+
+def test_side_view_reports_knees_not_assessed(tmp_path: Path) -> None:
+    track, _tl = synthetic_sts_track_3d_side(tmp_path)
+    res = analyze(
+        tmp_path / "side.mp4",
+        AnalyzeOptions(protocol="sts_5x", out_dir=tmp_path / "trial", overlay=False),
+        backend=FakeBackend(track),
+    )
+    knee = next(m for m in res.metrics if m.name == "knee_alignment")
+    assert knee.value is None and knee.note is not None and "not assessed" in knee.note
+    check = next(c for c in res.quality.checks if c.name == "knee_alignment_view")
+    assert check.status == "warn"
+
+
+def synthetic_sts_track_3d_side(tmp_path: Path):  # type: ignore[no-untyped-def]
+    from tests.synthetic import synthetic_sts_track_3d
+
+    track, tl = synthetic_sts_track_3d(theta_deg=0.0)
+    synth_video(tmp_path / "side.mp4", track.n_frames / tl.fps, tl.fps)
+    return track, tl
+
+
+def test_metric_params_override_the_protocol_and_are_recorded(tmp_path: Path) -> None:
+    """The PT's threshold from the app reaches the metric and the provenance; the protocol's
+    own value passed back in is not an override."""
+    from tests.synthetic import synthetic_sts_track_3d
+
+    track, tl = synthetic_sts_track_3d(theta_deg=30.0, valgus_cm={1: 6.0, 3: 6.0}, noise_px=1.0)
+    video = tmp_path / "knees.mp4"
+    synth_video(video, track.n_frames / tl.fps, tl.fps)
+    for threshold, source, overrides in ((0.3, "app", {"min_ratio": 0.3}), (0.6, "protocol", None)):
+        res = analyze(
+            video,
+            AnalyzeOptions(
+                protocol="sts_5x",
+                out_dir=tmp_path / "trial",
+                overlay=False,
+                metric_params={"knee_alignment": {"min_ratio": threshold}},
+            ),
+            backend=FakeBackend(track),
+        )
+        knee = next(m for m in res.metrics if m.name == "knee_alignment")
+        assert knee.threshold == threshold and knee.threshold_source == source
+        prov = read_json(res.run.path / "provenance.json")
+        assert prov["protocol"].get("overrides", {}).get("knee_alignment") == overrides
+    assert knee.flagged_events == [1, 3]

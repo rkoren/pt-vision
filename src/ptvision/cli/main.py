@@ -346,6 +346,11 @@ def analyze(
     for m in res.metrics:
         side = f" ({m.side})" if m.side else ""
         console.print(f"   {m.label}{side}: [bold]{m.formatted()}[/]  tier {m.tier}")
+    for n in res.norms:
+        if n.flagged:
+            console.print(f"   [yellow]flag[/] {n.statement} For clinical review.")
+        elif n.applicable or n.statistic == "cutoff":
+            console.print(f"   [dim]reference[/] {n.statement}")
     for w in res.warnings:
         console.print(f"   [yellow]note[/] {w}")
     console.print(f"[bold]report[/] {res.report_html}", soft_wrap=True)

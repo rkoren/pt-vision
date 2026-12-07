@@ -1,4 +1,4 @@
-"""[REVIEW] The desktop app's look, matched to the iPhone prototype (`ios/PTVision`).
+"""The desktop app's look, matched to the iPhone prototype (`ios/PTVision`).
 
 Dark grouped surfaces, a lime accent that always carries black text, and the status colors the
 skeleton already uses (viz/status.py). It stays dark whatever the macOS appearance setting, so the

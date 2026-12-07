@@ -34,7 +34,13 @@ _NAV_KEYS = {
     Qt.Key.Key_PageDown,
 }
 
-CHIP_NAMES = {"knee_flexion": "Knee", "hip_flexion": "Hip", "trunk_lean": "Trunk"}
+CHIP_NAMES = {
+    "knee_flexion": "Knee",
+    "hip_flexion": "Hip",
+    "trunk_lean": "Trunk",
+    "knee_gap": "Knee gap",  # knee separation as a share of ankle separation
+}
+KNEE_GAP = "knee_gap"
 _MARGIN = 14
 
 
@@ -77,8 +83,18 @@ class AngleChips(QWidget):
 
     def set_values(self, values: dict[str, float]) -> None:
         for name, label in self.values.items():
+            if name == KNEE_GAP:
+                continue
             v = values.get(name)
             label.setText(f"{v:.0f}°" if v is not None else "–")
+
+    def set_knee(self, knee: tuple[float, bool] | None) -> None:
+        """The knee gap while a repetition is judged ("–" otherwise)"""
+        label = self.values.get(KNEE_GAP)
+        if label is None:
+            return
+        label.setText(f"{knee[0]:.0%}" if knee is not None else "–")
+        label.setStyleSheet(f"color: {theme.AMBER};" if knee is not None and knee[1] else "")
 
 
 class VideoView(QGraphicsView):
@@ -167,6 +183,9 @@ class VideoView(QGraphicsView):
 
     def set_angles(self, values: dict[str, float]) -> None:
         self.chips.set_values(values)
+
+    def set_knee(self, knee: tuple[float, bool] | None) -> None:
+        self.chips.set_knee(knee)
 
     def _place_overlays(self) -> None:
         y = _MARGIN

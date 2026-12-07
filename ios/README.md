@@ -1,4 +1,4 @@
-<!-- [REVIEW] New: iPhone prototype for issue #20. -->
+<!-- New: iPhone prototype for issue #20. -->
 # ptvision for iPhone (prototype)
 
 A native SwiftUI prototype of the capture-to-report flow from issue #20:

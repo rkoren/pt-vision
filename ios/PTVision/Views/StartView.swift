@@ -1,4 +1,4 @@
-// [REVIEW] Screen 1: choose the test, optional patient details, then film.
+// Screen 1: choose the test, optional patient details, then film.
 
 import SwiftUI
 

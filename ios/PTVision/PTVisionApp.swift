@@ -1,4 +1,4 @@
-// [REVIEW] App entry and navigation for the ptvision iPhone prototype (issue #20).
+// App entry and navigation for the ptvision iPhone prototype (issue #20).
 
 import SwiftUI
 
