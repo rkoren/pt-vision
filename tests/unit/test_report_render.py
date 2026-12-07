@@ -53,6 +53,32 @@ def _bundle(**extra: object) -> ReportBundle:
     return b
 
 
+def test_report_shows_a_cutoff_flag() -> None:
+    from ptvision.clinical.metrics.base import NormComparison
+
+    common = {
+        "metric": "sts_total_time",
+        "population": "p",
+        "units": "s",
+        "direction": "higher_is_worse",
+        "citation": "Tester A. A cutoff. 2000.",
+    }
+    cut = NormComparison(
+        norm_id="test_cut",
+        statistic="cutoff",
+        reference_value=12.0,
+        statement="12.34 s ± 0.07 is slower than the fall-risk cutoff of 12 s for ages 65–120.",
+        verdict="worse",
+        label="fall-risk cutoff",
+        **common,  # type: ignore[arg-type]
+    )
+    html = render_html(_bundle(primary_cutoff=cut), "sts.html.j2")
+    assert 'class="flag"' in html and "slower than the fall-risk cutoff" in html
+    assert "For clinical review." in html
+    clear = cut.model_copy(update={"verdict": "not_worse", "statement": "faster"})
+    assert 'class="flag"' not in render_html(_bundle(primary_cutoff=clear), "sts.html.j2")
+
+
 def test_render_minimal_bundle() -> None:
     html = render_html(_bundle(), "sts.html.j2")
     assert "12.34 s ± 0.07" in html

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal
 
@@ -101,6 +102,25 @@ def _protocol_from_provenance(prov: RunProvenance | None) -> Protocol | None:
     return None
 
 
+def _knee_series(
+    run: RunDir, protocol: Protocol | None, filtered: PoseTrack, events: dict[str, Any]
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Stored knee ratio series"""
+    path = run.path / "knees.json"
+    if path.exists():
+        d = read_json(path)
+        vals = np.array([np.nan if v is None else v for v in d.get("kasr", [])], dtype=float)
+        return vals, np.asarray(d.get("rep", [-1] * len(vals)), dtype=int)
+    if protocol is None or not any(m.name == "knee_alignment" for m in protocol.metrics):
+        return None, None
+    from types import SimpleNamespace
+
+    from ptvision.kinematics.knees import knee_alignment, window_series
+
+    reps: list[object] = [SimpleNamespace(**r) for r in events.get("reps", [])]
+    return window_series(knee_alignment(filtered, reps), reps)
+
+
 @dataclass
 class TrialSession:
     trial: TrialDir
@@ -126,6 +146,9 @@ class TrialSession:
     warnings: list[str] = field(default_factory=list)
     provenance: RunProvenance | None = None
     smoothed: np.ndarray | None = None  # (T, K, 2) primary, gap-filled + low-passed (viewer)
+    knee_ratio: np.ndarray | None = None
+    knee_rep: np.ndarray | None = None
+    knee_threshold_preview: float | Literal["off"] | None = None
 
     @property
     def edges(self) -> list[tuple[int, int]]:
@@ -213,10 +236,139 @@ class TrialSession:
 
     @property
     def primary_norm(self) -> NormComparison | None:
+        return self._primary_comparison("mean")
+
+    @property
+    def primary_cutoff(self) -> NormComparison | None:
+        return self._primary_comparison("cutoff")
+
+    def _primary_comparison(self, statistic: str) -> NormComparison | None:
         m = self.primary_metric
         if m is None:
             return None
-        return next((n for n in self.norms if n.metric == m.name), None)
+        mine = [n for n in self.norms if n.metric == m.name]
+        if statistic == "mean":
+            return next((n for n in mine if n.statistic != "cutoff"), None)
+        return next((n for n in mine if n.statistic == statistic), None)
+
+    @property
+    def knee_metric(self) -> Metric | None:
+        return next((m for m in self.metrics if m.name == "knee_alignment"), None)
+
+    @property
+    def knee_reps_trusted(self) -> bool:
+        """The knees are judged per repetition, so not when the repetitions were not all found."""
+        return self.quality is None or not any(
+            c.name == "repetition_count" and c.status == "fail" for c in self.quality.checks
+        )
+
+    @property
+    def has_knee_view(self) -> bool:
+        """Whether the video can show the knee gap: measured, judged, and the series stored."""
+        m = self.knee_metric
+        return (
+            m is not None
+            and m.value is not None
+            and self.knee_ratio is not None
+            and self.knee_reps_trusted
+        )
+
+    @property
+    def knee_default_threshold(self) -> float | None:
+        """The protocol's own knee threshold (its provisional default), or None."""
+        spec = next(
+            (
+                m
+                for m in (self.protocol.metrics if self.protocol else [])
+                if m.name == "knee_alignment"
+            ),
+            None,
+        )
+        raw = spec.params.get("min_ratio") if spec is not None else None
+        return float(raw) if raw is not None else None
+
+    @property
+    def knee_judged(self) -> Metric | None:
+        """The knee metric as judged at the threshold on screen"""
+        m = self.knee_metric
+        chosen = self.knee_threshold_preview
+        if m is None or m.value is None or chosen is None:
+            return m
+        from ptvision.clinical.metrics.sts import knee_verdict
+
+        value = None if chosen == "off" else float(chosen)
+        source = "protocol" if value is not None and value == self.knee_default_threshold else "app"
+        v = knee_verdict(m.per_event or [], value, source)
+        return m.model_copy(
+            update={
+                "threshold": value,
+                "threshold_source": source if value is not None else None,
+                "flagged_events": v.flagged,
+                "note": v.note,
+                "flags": [v.headline] if v.flagged else [],
+            }
+        )
+
+    @property
+    def knee_report_differs(self) -> bool:
+        """Whether the threshold on screen differs from the one the saved report was made with."""
+        m, judged = self.knee_metric, self.knee_judged
+        return m is not None and judged is not None and judged.threshold != m.threshold
+
+    def set_knee_threshold(self, threshold: float | Literal["off"] | None) -> None:
+        """Try a threshold on screen (None: back to the run's own); re-judges the highlights."""
+        self.knee_threshold_preview = threshold
+        self.__dict__.pop("knee_spans", None)
+
+    @cached_property
+    def knee_spans(self) -> dict[int, tuple[int, int]]:
+        """For each flagged repetition, the frames around its closest moment where gap below
+        threshold"""
+        m = self.knee_judged
+        r, reps = self.knee_ratio, self.knee_rep
+        if m is None or m.threshold is None or r is None or reps is None:
+            return {}
+        if not self.has_knee_view:
+            return {}
+        threshold, frames = m.threshold, m.event_frames or []
+
+        def below(t: int, i: int) -> bool:
+            return (
+                0 <= t < r.shape[0]
+                and int(reps[t]) == i
+                and not np.isnan(r[t])
+                and round(float(r[t]), 2) < threshold
+            )
+
+        spans: dict[int, tuple[int, int]] = {}
+        for i in m.flagged_events or []:
+            if i >= len(frames) or not below(frames[i], i):
+                continue
+            a = b = frames[i]
+            while below(a - 1, i):
+                a -= 1
+            while below(b + 1, i):
+                b += 1
+            spans[i] = (a, b)
+        return spans
+
+    def knee_at(self, t: int) -> tuple[float, bool] | None:
+        """knee gap as a share of the ankle width"""
+        r = self.knee_ratio
+        if r is None or not self.has_knee_view:
+            return None
+        if not (0 <= t < r.shape[0]) or np.isnan(r[t]):
+            return None
+        lit = any(a <= t <= b for a, b in self.knee_spans.values())
+        return round(float(r[t]), 2), lit
+
+    def phase_name(self, frame: int) -> str:
+        """ "rising", "standing" or "sitting" (on the way down)"""
+        names = _PHASE_WORDS
+        for ph in self.phases:
+            if ph.start <= frame <= ph.end:
+                return names.get(ph.kind, "")
+        return ""
 
     def rise_times(self) -> list[float]:
         """Seconds from seat-off to standing for each repetition, in order."""
@@ -287,6 +439,8 @@ class TrialSession:
         events: list[EventMarker] = []
         phases: list[Phase] = []
         window: tuple[int, int] | None = None
+        knee_ratio: np.ndarray | None = None
+        knee_rep: np.ndarray | None = None
         metrics: list[Metric] = []
         norms: list[NormComparison] = []
         quality: QualityReport | None = None
@@ -297,6 +451,7 @@ class TrialSession:
                 d = read_json(ev_path)
                 events, phases, window = events_from_dict(d)
                 warnings += list(d.get("warnings", []))
+                knee_ratio, knee_rep = _knee_series(run, protocol, pre.filtered, d)
             m_path = run.path / "metrics.json"
             if m_path.exists():
                 d = read_json(m_path)
@@ -331,4 +486,6 @@ class TrialSession:
             quality=quality,
             warnings=warnings,
             provenance=prov,
+            knee_ratio=knee_ratio,
+            knee_rep=knee_rep,
         )

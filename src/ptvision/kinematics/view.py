@@ -141,7 +141,7 @@ def rectify_sagittal(track: PoseTrack, cos_theta: float, anchor: str = "Hip") ->
     return _with_coords(track, coords)
 
 
-# [REVIEW] perspective view correction: virtual camera rotation onto the sagittal plane
+# perspective view correction: virtual camera rotation onto the sagittal plane
 def plane_rotation(up: np.ndarray, lateral: np.ndarray) -> np.ndarray:
     """Rotation from camera coordinates (x right, y down, z forward) to a virtual camera at the
     same place that is level and looks along the person's left-right axis, from the real camera's

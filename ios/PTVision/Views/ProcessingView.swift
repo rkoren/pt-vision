@@ -1,4 +1,4 @@
-// [REVIEW] Screen 3: named stages and a skeleton preview. Progress is simulated for now.
+// Screen 3: named stages and a skeleton preview. Progress is simulated for now.
 
 import SwiftUI
 

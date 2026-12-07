@@ -14,9 +14,10 @@ from ptvision.quality.checks import QualityReport
 
 DISCLAIMER = (
     "ptvision reports measurements from video against published reference values with their known "
-    "measurement error. It does not diagnose, classify, or recommend treatment; all "
-    "interpretation is the "
-    "responsibility of a licensed clinician. Not a medical device. Video was processed locally."
+    "measurement error. A flag means a measurement is beyond a published cutoff by more than that "
+    "error; it is a prompt for clinical review, not a diagnosis. ptvision does not diagnose or "
+    "recommend treatment; all interpretation is the responsibility of a licensed clinician. Not a "
+    "medical device. Video was processed locally."
 )
 
 
@@ -39,6 +40,7 @@ class ReportBundle(BaseModel):
     quality: QualityReport
     primary: Metric | None = None
     primary_norm: NormComparison | None = None
+    primary_cutoff: NormComparison | None = None
     metrics: list[Metric] = Field(default_factory=list)
     norms: list[NormComparison] = Field(default_factory=list)
     events: dict[str, Any] = Field(default_factory=dict)

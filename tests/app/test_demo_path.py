@@ -1,4 +1,4 @@
-"""[REVIEW] The live-demo path: a dropped clip is measured, nothing modal blocks the window, the
+"""The live-demo path: a dropped clip is measured, nothing modal blocks the window, the
 report opens, and the Recent list survives a different working directory."""
 
 from __future__ import annotations

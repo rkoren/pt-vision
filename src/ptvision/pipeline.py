@@ -286,6 +286,7 @@ class AnalyzeOptions:
     max_height: int | None = None
     color_by: vs.Mode | None = None  # overlay coloring; None = rules when available else confidence
     extra_params: dict[str, Any] = field(default_factory=dict)
+    metric_params: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -299,6 +300,7 @@ class AnalyzeResult:
     events: Any
     primary_person: int | None
     warnings: list[str]
+    norms: list[Any] = field(default_factory=list)
 
 
 def _resolve_trial(source: Path, opts: AnalyzeOptions) -> TrialDir:
@@ -465,7 +467,7 @@ def analyze(
     # Imported here so `ptv pose` stays light.
     from ptvision.clinical import registry
     from ptvision.clinical.metrics.base import Metric, MetricContext, NormComparison
-    from ptvision.clinical.norms import compare, load_norms
+    from ptvision.clinical.norms import compare, compare_cutoff, load_norms
     from ptvision.clinical.protocol import load_protocol
     from ptvision.kinematics.angles import ANGLE_DEFS, compute_angles, resolve_side
     from ptvision.kinematics.export import write_mot, write_trc
@@ -636,6 +638,14 @@ def analyze(
                 "not trustworthy; re-record with two seconds of stillness before and after.",
             )
         )
+    # knees caving inward: whether both knees could be judged (never "no caving" when not)
+    knees_payload: dict[str, Any] | None = None
+    if any(spec.name == "knee_alignment" for spec in protocol.metrics):
+        from ptvision.kinematics.knees import knee_alignment, to_payload
+
+        ka = knee_alignment(pre.filtered, list(events.reps))
+        checks.append(Q.check_knees(ka))
+        knees_payload = to_payload(ka, list(events.reps))  # what the viewer draws
     quality = Q.combine(checks)
 
     # 6. metrics + norms
@@ -653,24 +663,38 @@ def analyze(
     norms: list[NormComparison] = []
     primary: Metric | None = None
     primary_norm: NormComparison | None = None
+    primary_cutoff: NormComparison | None = None
     norm_tables = load_norms()
+    trusted = Q.timing_trusted(quality)
     for spec in protocol.metrics:
         entry = registry.get_metric(spec.name)
+        override = opts.metric_params.get(spec.name, {})
+        changed = {k: v for k, v in override.items() if spec.params.get(k) != v}
+        ctx.params = {**spec.params, **override, "overridden": sorted(changed)}
+        if changed:
+            overrides = prov.protocol.setdefault("overrides", {})
+            assert isinstance(overrides, dict)
+            overrides[spec.name] = changed
         m = entry.fn(ctx)
         metrics.append(m)
         prov.metrics[m.name] = m.method_version
-        if spec.norm:
-            nc = compare(m, spec.norm, capture.subject, norm_tables)
-            norms.append(nc)
+        mean = (
+            compare(m, spec.norm, capture.subject, norm_tables, trusted=trusted)
+            if spec.norm
+            else None
+        )
+        cut = compare_cutoff(m, spec.cutoffs, capture.subject, norm_tables, trusted=trusted)
+        norms += [c for c in (mean, cut) if c is not None]
         if spec.primary:
-            primary = m
-            primary_norm = norms[-1] if spec.norm else None
+            primary, primary_norm, primary_cutoff = m, mean, cut
 
     # 7. artifacts
     stage("writing artifacts")
     write_json(run.path / "quality.json", quality)
     write_json(run.path / "events.json", events.to_dict() if hasattr(events, "to_dict") else events)
     write_json(run.path / "metrics.json", {"metrics": metrics, "norms": norms})
+    if knees_payload is not None:
+        write_json(run.path / "knees.json", knees_payload)
     angles.save(run.path / "angles.parquet")
     write_trc(pre.filtered, run.path / "keypoints_filtered_px.trc")
     write_trc(pre.raw, run.path / "keypoints_raw_px.trc")
@@ -814,6 +838,7 @@ def analyze(
         quality=quality,
         primary=primary,
         primary_norm=primary_norm,
+        primary_cutoff=primary_cutoff,
         metrics=metrics,
         norms=norms,
         events=events.to_dict() if hasattr(events, "to_dict") else {},
@@ -831,7 +856,7 @@ def analyze(
     run.write_provenance(prov)
     trial.set_latest(run)
     return AnalyzeResult(
-        trial, run, report_json, report_html, metrics, quality, events, pid, warnings
+        trial, run, report_json, report_html, metrics, quality, events, pid, warnings, norms
     )
 
 

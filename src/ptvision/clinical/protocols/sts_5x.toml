@@ -12,8 +12,8 @@ camera_height_m = 0.8
 min_fps = 24
 duration_s = [4, 180]
 required_keypoints = ["LHip", "RHip", "LKnee", "RKnee", "LAnkle", "RAnkle", "LShoulder", "RShoulder", "Neck", "Hip"]
-instructions = """Phone landscape on a tripod about 0.8 m high and 3 m from the chair, perpendicular to the
-person's side. Whole body, feet and chair seat in frame. Standard armless chair (seat 43-45 cm).
+instructions = """Phone landscape on a tripod about 0.8 m high and 3 m from the chair, at the person's side
+and turned about 30° toward their front so both knees show. Whole body, feet and chair seat in frame. Standard armless chair (seat 43-45 cm).
 Arms crossed over the chest. Start seated, stand fully and sit back down five times as fast as is safe."""
 
 [pose]
@@ -74,6 +74,15 @@ name = "peak_trunk_lean_rising"
 
 [[metrics]]
 name = "knee_flexion_at_seat_off"
+
+# Knees caving inward (both legs, needs the phone turned toward the front; see kinematics/knees.py).
+# A repetition is flagged when the knees come closer together than min_ratio of the ankle width.
+# PROVISIONAL 0.6, for viewing with the PT; not set by the PT and not validated. On our
+# own six labeled clips it marked 3 of 5 exaggerated-caving reps and 2 of 20 normal reps (one
+# teammate). Replace it with the PT's choice from the PT filming session, never evaluation data.
+[[metrics]]
+name = "knee_alignment"
+params = { min_ratio = 0.6 }
 
 # Angle bands used to colour the skeleton (1 = in range, 0.5 = at the warn edge, 0 = beyond).
 # Provisional values from healthy sit-to-stand descriptions; confirm with the PT partner.

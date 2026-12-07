@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QGraphicsItem, QStyleOptionGraphicsItem, QWidget
 
+from ptvision.app import theme
 from ptvision.app.session import TrialSession
 from ptvision.viz import status as vs
 from ptvision.viz.skeleton import bone_segments
@@ -110,6 +111,8 @@ class SkeletonItem(QGraphicsItem):
             painter.setPen(pen)
             painter.drawLine(QPointF(xa, ya), QPointF(xb, yb))
 
+        self._paint_knees(painter, lod)
+
         r = 3.5 / lod
         painter.setPen(Qt.PenStyle.NoPen)
         sc = scores[s.primary_slot]
@@ -121,3 +124,50 @@ class SkeletonItem(QGraphicsItem):
                     color = QColor(*vs.status_rgb(vs.confidence_status(float(sc[k]))).tolist())
                 painter.setBrush(QBrush(color))
                 painter.drawEllipse(QPointF(float(c[k, 0]), float(c[k, 1])), r, r)
+
+    def _paint_knees(self, painter: QPainter, lod: float) -> None:
+        """Coloring the legs"""
+        s = self._session
+        if s is None:
+            return
+        k = s.knee_at(self._t)
+        if k is None or not k[1]:
+            return
+        lay = s.track.layout
+        c = self.primary_coords(self._t)
+        pts = np.asarray([c[lay.index(n)] for n in KNEE_POINTS], dtype=float)
+        if np.isnan(pts).any():
+            return
+        lk, rk, la, ra = (QPointF(float(x), float(y)) for x, y in pts)
+        amber = QColor(theme.AMBER)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        feet = QPen(QColor(255, 255, 255, 200), 2.0, Qt.PenStyle.DashLine)
+        feet.setCosmetic(True)
+        painter.setPen(feet)
+        painter.drawLine(la, ra)
+        for a, b, width in ((lk, la, 2.2), (rk, ra, 2.2), (lk, rk, 1.6)):
+            pen = QPen(amber, self._bone_width * width)
+            pen.setCosmetic(True)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(a, b)
+        # the value above the knee bar, a constant size on screen
+        painter.save()
+        painter.translate((lk + rk) / 2)
+        painter.scale(1 / lod, 1 / lod)
+        font = QFont(painter.font())
+        font.setPixelSize(15)
+        font.setBold(True)
+        painter.setFont(font)
+        text = f"Knee gap: {k[0]:.0%}"
+        w = painter.fontMetrics().horizontalAdvance(text) + 16
+        box = QRectF(-w / 2, -42, w, 24)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(0, 0, 0, 175)))
+        painter.drawRoundedRect(box, 12, 12)
+        painter.setPen(QPen(amber))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
+
+
+KNEE_POINTS = ("LKnee", "RKnee", "LAnkle", "RAnkle")

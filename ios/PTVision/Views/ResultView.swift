@@ -1,4 +1,4 @@
-// [REVIEW] Screen 4: video with overlays, glass transport controls, headline result,
+// Screen 4: video with overlays, glass transport controls, headline result,
 // filming note, interactive angle chart, reps, measurements, notes and share sheet.
 
 import Charts

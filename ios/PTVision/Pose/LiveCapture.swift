@@ -1,4 +1,4 @@
-// [REVIEW] Live frames → pose model → filming checks.
+// Live frames → pose model → filming checks.
 // Source is the back camera on a device, or the bundled sts_side.mp4 looped at 30 fps
 // (Simulator, or "Use sample clip" on a device), so the same model path runs everywhere.
 

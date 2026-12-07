@@ -1,4 +1,4 @@
-"""[REVIEW] The result cards beside the video, after the iPhone result screen.
+"""The result cards beside the video, after the iPhone result screen.
 
 The headline measurement against the reference values, the filming checks in plain words, the
 repetitions (click one to jump to it) and the other measurements. Reference numbers are read from
@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -31,20 +35,13 @@ from ptvision.app.pages import card, label
 from ptvision.app.session import TrialSession
 from ptvision.clinical.metrics.base import Metric, NormComparison
 from ptvision.clinical.norms import NormRow, NormTable, load_norms
-from ptvision.quality.checks import QualityCheck, QualityReport
-
-# the checks whose failure, in the pipeline's own words, makes the headline timing untrustworthy
-TIMING_CHECKS = {"test_truncated", "repetition_count"}
+from ptvision.quality.checks import QualityCheck, QualityReport, timing_trusted
 
 ROW_HEIGHT = 44  # a repetition row
 _ERROR_LABELS = {"sd": "SD", "rmse": "RMSE", "mae": "MAE", "mdd": "MDD", "ci95": "95% CI ±"}
 
 
 # ---- wording -----------------------------------------------------------------------------
-def timing_trusted(quality: QualityReport | None) -> bool:
-    if quality is None:
-        return True
-    return not any(c.name in TIMING_CHECKS and c.status == "fail" for c in quality.checks)
 
 
 def value_text(m: Metric) -> str:
@@ -84,6 +81,11 @@ def short_citation(citation: str) -> str:
     return f"{author} {year.group(0)}" if author and year else citation
 
 
+def ages_text(lo: int, hi: int) -> str:
+    """ "ages 60–69", or "ages 65 and over"""
+    return f"ages {lo} and over" if hi >= 100 else f"ages {lo}–{hi}"
+
+
 @dataclass(frozen=True)
 class Reference:
     """Where a value sits against a norm table, ready to draw and to say."""
@@ -92,6 +94,33 @@ class Reference:
     match: NormRow | None  # the band for this person's age, if the table covers it
     sentence: str
     caption: str
+    cutoff: float | None = None
+    flag: str = ""
+    flag_kind: str = "none"
+
+
+def _cutoff_words(m: Metric, cut: NormComparison | None) -> tuple[float | None, str, str]:
+    if cut is None or cut.verdict is None:
+        return None, "", "none"
+    if cut.verdict == "not_compared" or cut.reference_value is None:
+        return None, cut.statement, "none"
+    unit = f" {m.units}" if m.units not in ("count", "") else ""
+    ref = f"{cut.label} of {cut.reference_value:g}{unit}"
+    ages = ""
+    if cut.age_lo is not None and cut.age_hi is not None:
+        ages = f" for {ages_text(cut.age_lo, cut.age_hi)}"
+    timed = m.units == "s"
+    if cut.verdict == "worse":
+        rel = "Slower than" if timed else "Beyond"
+        return cut.reference_value, f"<b>{rel} the {ref}</b>{ages}.", "flag"
+    if cut.verdict == "within_error":
+        return (
+            cut.reference_value,
+            f"<b>At the {ref}</b>{ages}, within measurement error.",
+            "near",
+        )
+    rel = "Faster than" if timed else "Within"
+    return cut.reference_value, f"{rel} the {ref}{ages}.", "clear"
 
 
 def reference_for(
@@ -102,19 +131,24 @@ def reference_for(
     tables: dict[str, NormTable] | None = None,
     *,
     trusted: bool = True,
+    cutoff: NormComparison | None = None,
 ) -> Reference | None:
-    """The comparison to show. A time the filming checks reject is not compared, only listed."""
     if norm is None:
         return None
     tables = tables if tables is not None else load_norms()
     table = tables.get(norm.norm_id)
     if table is None:
         return None
+    stored = norm.verdict is not None
+    if stored:
+        age, sex = norm.age_used, norm.sex_used
     rows = band_rows(table, sex)
     if not rows:
         return None
     unit = f" {m.units}" if m.units not in ("count", "") else ""
     match = table.lookup(age, sex) if age is not None else None
+    if stored and norm.age_lo is None:
+        match = None
     lo, hi = min(r.age_lo for r in rows), max(r.age_hi for r in rows)
     listing = ", ".join(f"{r.value:g}{unit} ({band_name(r)})" for r in rows)
     if m.value is None:
@@ -127,11 +161,11 @@ def reference_for(
     elif match is not None and norm.applicable:
         diff = float(m.value) - match.value
         ages = f"ages {match.age_lo}–{match.age_hi}"
-        if m.units == "s":
-            if round(abs(diff), 1) == 0:
-                rel = "<b>the same as</b>"
-            else:
-                rel = f"<b>{abs(diff):.1f} s {'slower' if diff > 0 else 'faster'}</b> than"
+        same = norm.verdict == "within_error" if stored else round(abs(diff), 1) == 0
+        if same:
+            rel = "<b>within measurement error of</b>" if stored else "<b>the same as</b>"
+        elif m.units == "s":
+            rel = f"<b>{abs(diff):.1f} s {'slower' if diff > 0 else 'faster'}</b> than"
         else:
             rel = f"<b>{abs(diff):g}{unit} {'above' if diff > 0 else 'below'}</b>"
         sentence = (
@@ -141,9 +175,18 @@ def reference_for(
         why = f"No reference values for age {age}." if age is not None else "Age not entered."
         sentence = f"{why} The table covers ages {lo}–{hi}: {listing}."
     caption = short_citation(table.citation)
-    if m.units == "s" and table.direction == "higher_is_worse":
-        caption += " · shorter is faster"
-    return Reference(rows=rows, match=match, sentence=sentence, caption=caption)
+    cut_value, flag, kind = _cutoff_words(m, cutoff) if trusted else (None, "", "none")
+    if cutoff is not None and kind != "none":
+        caption += f" · cutoff: {short_citation(cutoff.citation)}"
+    return Reference(
+        rows=rows,
+        match=match,
+        sentence=sentence,
+        caption=caption,
+        cutoff=cut_value,
+        flag=flag,
+        flag_kind=kind,
+    )
 
 
 def plain_check(c: QualityCheck, view: dict[str, object] | None = None) -> tuple[str, str]:
@@ -151,16 +194,25 @@ def plain_check(c: QualityCheck, view: dict[str, object] | None = None) -> tuple
     if c.name == "camera_view":
         if c.status == "warn":
             body = (
-                "The phone was at an angle to their side, so joint angles are less exact. "
-                "<b>Timings are not affected.</b>"
+                "The phone was at an angle behind their side, so joint angles are less exact. "
+                "Timings are not affected"
             )
             if view and view.get("applied") and view.get("theta_deg") is not None:
                 body += f" Angles were corrected for about {float(str(view['theta_deg'])):.0f}°."
-            return "Joint angles: read with care", body + " Next time, film straight from the side."
+            return "Joint angles: read with care", body + (
+                " Next time, film from the side, turned about 30° towards the front."
+            )
         return (
             "Filmed from the front",
             "This test needs a side view, so the joint angles are not reliable. "
             "Film from the person's side.",
+        )
+    if c.name == "knee_alignment_view":
+        why = c.message.removeprefix("knees not assessed: ").split(". Film")[0]
+        return (
+            "Knees could not be assessed",
+            f"{why[:1].upper() + why[1:]}. Try filming "
+            "from the side about 30° towards the front, with both knees in view.",
         )
     if c.name == "repetition_count":
         n = int(c.value or 0)
@@ -179,21 +231,24 @@ def plain_check(c: QualityCheck, view: dict[str, object] | None = None) -> tuple
         )
     if c.name == "subject_present":
         seen = f" They were seen in only {c.value:.0%} of the video." if c.value is not None else ""
-        return "The person was out of view", seen.strip() + " Keep the whole body in view."
+        return "Person was out of view", seen.strip() + " Keep the whole body in view"
     if c.name == "subject_in_frame":
-        return "Close to the edge of the frame", "Part of the body touched the edge. Move back."
+        return (
+            "Close to the edge of frame",
+            "Part of the body touched the edge, move back if possible",
+        )
     if c.name == "required_keypoint_confidence":
         return (
-            "Hips or knees were hard to see",
-            "Chair arms, loose clothing or another person may hide them.",
+            "Hips or knees are hard to see",
+            "Chair, loose clothing or another person might be blocking them",
         )
     if c.name == "other_people_in_frame":
         return (
-            "Someone else was in view",
-            "The person tested was picked automatically. Check the skeleton follows them.",
+            "Person in background",
+            "Confirm skeleton stays on patient",
         )
     if c.name == "camera_motion":
-        return "The phone moved", "Use a tripod or prop the phone so it stays still."
+        return "Phone moved", "Use a tripod or prop phone if possible"
     title = c.name.replace("_", " ").capitalize()
     return title, c.message[:1].upper() + c.message[1:]
 
@@ -227,6 +282,7 @@ class ReferenceBar(QWidget):
         self.match: NormRow | None = None
         self.unit = ""
         self.muted = False
+        self.cutoff: float | None = None
 
     def set_data(
         self,
@@ -236,13 +292,16 @@ class ReferenceBar(QWidget):
         unit: str,
         *,
         muted: bool = False,
+        cutoff: float | None = None,
     ) -> None:
         self.value, self.rows, self.match, self.unit = value, rows, match, unit
         self.muted = muted  # grey, not accent, for a time the filming checks reject
+        self.cutoff = cutoff
         self.update()
 
     def axis_range(self) -> tuple[float, float]:
         vals = [r.value for r in self.rows] + ([self.value] if self.value is not None else [])
+        vals += [self.cutoff] if self.cutoff is not None else []
         if not vals:
             return 0.0, 1.0
         return math.floor(min(vals) - 1), math.ceil(max(vals) + 1)
@@ -278,6 +337,11 @@ class ReferenceBar(QWidget):
         p.drawText(
             QRectF(self.width() - 40, y + 13, 40, 16), Qt.AlignmentFlag.AlignRight, f"{hi:g}{unit}"
         )
+        if self.cutoff is not None:
+            x = self.x_of(self.cutoff)
+            pen = QPen(QColor(theme.AMBER), 2, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawLine(QPointF(x, y - 14), QPointF(x, y + 12))
         if self.value is not None:
             c = QPointF(self.x_of(self.value), y)
             p.setPen(QPen(QColor(theme.CARD), 3))
@@ -316,6 +380,10 @@ class HeadlineCard(QFrame):
         lay.addLayout(row)
         self.bar = ReferenceBar()
         lay.addWidget(self.bar)
+        self.flag = label("", wrap=True)
+        self.flag.setTextFormat(Qt.TextFormat.RichText)
+        self.flag.hide()
+        lay.addWidget(self.flag)
         self.sentence = label("", wrap=True)
         self.sentence.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.sentence)
@@ -345,12 +413,28 @@ class HeadlineCard(QFrame):
         self.bar.setVisible(ref is not None)
         self.sentence.setVisible(ref is not None)
         self.caption.setVisible(ref is not None)
+        self.flag.setVisible(ref is not None and bool(ref.flag))
         if ref is not None:
             value = float(m.value) if m.value is not None else None
             unit = m.units if m.units == "s" else ""
-            self.bar.set_data(value, ref.rows, ref.match, unit, muted=not trusted)
+            self.bar.set_data(
+                value, ref.rows, ref.match, unit, muted=not trusted, cutoff=ref.cutoff
+            )
             self.sentence.setText(ref.sentence)
             self.caption.setText(ref.caption)
+            self.set_flag(ref.flag, ref.flag_kind)
+
+    def set_flag(self, text: str, kind: str) -> None:
+        """Note for a time beyond (or at) cutoff, quiet otherwise"""
+        self.flag.setProperty("flag_kind", kind)
+        self.flag.setText(("⚑  " if kind == "flag" else "") + text)
+        if kind in ("flag", "near"):
+            self.flag.setStyleSheet(
+                f"color: {theme.NOTE_INK}; background: {theme.NOTE_FILL}; "
+                "border-radius: 10px; padding: 8px 10px;"
+            )
+        else:
+            self.flag.setStyleSheet(f"color: {theme.TEXT_2};")
 
 
 class FilmingCard(QFrame):
@@ -413,6 +497,203 @@ class FilmingCard(QFrame):
             item.setWordWrap(True)
             item.setProperty("check_title", title)
             self.items.addWidget(item)
+
+
+class KneeCard(QFrame):
+    """Knees caving inward, marking which repetitions, with a button per repetition that jumps to
+    the frame where the knees were closest"""
+
+    repActivated = Signal(int)
+    thresholdChanged = Signal(object)
+    resetRequested = Signal()
+    updateReportRequested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(label("Knee alignment", "headline"), 1)
+        self.tag = tag("Estimate", "estimate")
+        top.addWidget(self.tag, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+        self.summary = label("", wrap=True)
+        self.summary.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(self.summary)
+        self.chips = QGridLayout()
+        self.chips.setHorizontalSpacing(6)
+        self.chips.setVerticalSpacing(6)
+        lay.addLayout(self.chips)
+
+        self.threshold_row = QWidget()
+        row = QHBoxLayout(self.threshold_row)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(label("Flag below", "secondary"))
+        self.threshold_box = QSpinBox()
+        self.threshold_box.setRange(0, 100)
+        self.threshold_box.setSingleStep(5)
+        self.threshold_box.setSuffix("%")
+        self.threshold_box.setSpecialValueText("Off")  # 0 turns the flag off
+        self.threshold_box.setKeyboardTracking(False)  # typing "55" judges once, not at 5 then 55
+        self.threshold_box.valueChanged.connect(self._on_threshold)
+        row.addWidget(self.threshold_box)
+        row.addWidget(label("of the ankle width", "secondary"), 1)
+        self.reset = QPushButton("Reset")
+        self.reset.setObjectName("flat")
+        self.reset.clicked.connect(self.resetRequested.emit)
+        row.addWidget(self.reset)
+        lay.addWidget(self.threshold_row)
+        self.report_row = QWidget()
+        rrow = QHBoxLayout(self.report_row)
+        rrow.setContentsMargins(0, 0, 0, 0)
+        rrow.setSpacing(8)
+        self.report_note = label("", "caption", wrap=True)
+        rrow.addWidget(self.report_note, 1)
+        self.update_report = QPushButton("Update report")
+        self.update_report.setToolTip(
+            "Analyze this clip again with this threshold (a new run; the old one is kept)"
+        )
+        self.update_report.clicked.connect(self.updateReportRequested.emit)
+        rrow.addWidget(self.update_report)
+        lay.addWidget(self.report_row)
+        self.state = "none"
+
+    def _on_threshold(self, value: int) -> None:
+        self.thresholdChanged.emit("off" if value == 0 else value / 100)
+
+    def chip_texts(self) -> list[str]:
+        out = []
+        for i in range(self.chips.count()):
+            item = self.chips.itemAt(i)
+            w = item.widget() if item is not None else None
+            if isinstance(w, QPushButton):
+                out.append(w.text())
+        return out
+
+    def _clear_chips(self) -> None:
+        while self.chips.count():
+            item = self.chips.takeAt(0)
+            w = item.widget() if item is not None else None
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+    def _chip(self, text: str, frame: int, *, below: bool = False) -> None:
+        """A repetition button; `below` (under the threshold) draws it amber, like the video."""
+        b = QPushButton(("⚑ " if below else "") + text)
+        b.setToolTip("Jump to where the knees were closest in this repetition")
+        b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        ink = f"color: {theme.AMBER}; border: 1px solid {theme.AMBER};" if below else ""
+        b.setStyleSheet(
+            f"QPushButton {{ padding: 6px 8px; font-size: 13px; border-radius: 14px; "
+            f"background: {theme.RAISED}; {ink} }} "
+            f"QPushButton:hover {{ background: {theme.HOVER}; }}"
+        )
+        b.clicked.connect(lambda _=False, f=frame: self.repActivated.emit(f))
+        n = self.chips.count()
+        self.chips.addWidget(b, n // 2, n % 2)
+
+    def set_metric(
+        self,
+        m: Metric,
+        *,
+        trusted: bool,
+        phase_of: Callable[[int], str] | None = None,
+        default_threshold: float | None = None,
+        report_threshold: float | Literal["same"] | None = "same",
+    ) -> None:
+        """`trusted` is False when the repetitions were not all found; `phase_of(frame)` names
+        the phase ("rising", "sitting") a repetition's lowest value fell in. `default_threshold`
+        is the protocol's; `report_threshold` is the one the saved report used, when it differs
+        from `m`'s."""
+        self._clear_chips()
+        per = m.per_event or []
+        frames = m.event_frames or []
+        flagged = list(m.flagged_events or [])
+        quiet = f"color: {theme.TEXT_2};"
+
+        def chip_text(i: int) -> str:
+            where = phase_of(frames[i]) if phase_of is not None and i < len(frames) else ""
+            return " · ".join(t for t in (f"Rep {i + 1}", f"{per[i]:.0%}", where) if t)
+
+        if not trusted:
+            self.state = "untrusted"
+            self.summary.setStyleSheet(quiet)
+            self.summary.setText(
+                "Not judged: the repetitions were not all found. Check the video and film again."
+            )
+        elif m.value is None:
+            self.state = "not_assessed"
+            self.summary.setStyleSheet(quiet)
+            why = (m.note or "").removeprefix("Knees not assessed: ")
+            self.summary.setText(f"<b>Not assessed.</b> {why}")
+        elif m.threshold is None:
+            self.state = "measured"
+            self.summary.setStyleSheet(quiet)
+            self.summary.setText(
+                "Closest the knees came, as a share of the ankle width, in each repetition. "
+                "<b>No threshold set yet</b>, so nothing is flagged."
+            )
+            for i in range(min(len(per), len(frames))):
+                self._chip(chip_text(i), frames[i])
+        elif flagged:
+            self.state = "flag"
+            self.summary.setStyleSheet(
+                f"color: {theme.NOTE_INK}; background: {theme.NOTE_FILL}; "
+                "border-radius: 10px; padding: 8px 10px;"
+            )
+            reps = ", ".join(str(i + 1) for i in flagged)
+            word = "reps" if len(flagged) > 1 else "rep"
+            self.summary.setText(f"⚑  <b>Knees came together in {word} {reps}</b> of {len(per)}")
+            for i in range(min(len(per), len(frames))):
+                self._chip(chip_text(i), frames[i], below=i in flagged)
+        else:
+            self.state = "clear"
+            self.summary.setStyleSheet(quiet)
+            self.summary.setText(
+                f"No repetition below the threshold ({len(per)} judged). "
+                "Not a clearance: the threshold is not yet validated."
+            )
+            for i in range(min(len(per), len(frames))):
+                self._chip(chip_text(i), frames[i])
+        self._show_threshold(m, default_threshold, report_threshold)
+
+    def _show_threshold(
+        self,
+        m: Metric,
+        default_threshold: float | None,
+        report_threshold: float | Literal["same"] | None,
+    ) -> None:
+        judged = self.state in ("measured", "flag", "clear")
+        self.threshold_row.setVisible(judged)
+        t = m.threshold
+        self.threshold_box.blockSignals(True)
+        self.threshold_box.setValue(0 if t is None else round(t * 100))
+        self.threshold_box.blockSignals(False)
+        self.reset.setVisible(judged and default_threshold is not None and t != default_threshold)
+        if default_threshold is not None:
+            self.reset.setText(f"Reset to {default_threshold:.0%}")
+        differs = judged and report_threshold != "same"
+        self.report_row.setVisible(differs)
+        if differs:
+            self.report_note.setText(
+                "The saved report has the flag off."
+                if report_threshold is None
+                else f"The saved report uses {report_threshold:.0%}."
+            )
+        # the rule on hover only, so the card stays short
+        if m.threshold_source == "app" and default_threshold is not None:
+            origin = f"Your setting (the default is {default_threshold:.0%})."
+        else:
+            origin = "A provisional default, not set by a PT."
+        self.threshold_box.setToolTip(
+            "Knees closer together than this share of the ankle width are flagged "
+            "(100% = knees as far apart as the ankles). "
+            f"{origin} Used for every clip you analyze in this app. Not yet validated."
+        )
 
 
 class _RepRow(QWidget):
@@ -556,12 +837,14 @@ class ResultColumn(QWidget):
         lay.addWidget(self.skeleton_only)
         self.filming = FilmingCard()
         lay.addWidget(self.filming)
-
-        self.reps_header = section("Repetitions · click to jump")
+        self.reps_header = section("Repetitions (click to jump)")
         lay.addWidget(self.reps_header)
         self.reps = RepsList()
         self.reps.repActivated.connect(self.seekRequested.emit)
         lay.addWidget(self.reps)
+        self.knees = KneeCard()
+        self.knees.repActivated.connect(self.seekRequested.emit)
+        lay.addWidget(self.knees)
 
         self.measures_header = section("Measurements")
         lay.addWidget(self.measures_header)
@@ -605,6 +888,7 @@ class ResultColumn(QWidget):
         primary = session.primary_metric if session is not None else None
         trusted = timing_trusted(session.quality if session is not None else None)
         self.headline.setVisible(primary is not None)
+        self.knees.setVisible(False)
         self.skeleton_only.setVisible(session is not None and not has_protocol)
         self.filming.setVisible(session is not None and session.quality is not None)
         if session is None:
@@ -615,7 +899,12 @@ class ResultColumn(QWidget):
         if primary is not None:
             subject = session.capture.subject
             ref = reference_for(
-                primary, session.primary_norm, subject.age_years, subject.sex, trusted=trusted
+                primary,
+                session.primary_norm,
+                subject.age_years,
+                subject.sex,
+                trusted=trusted,
+                cutoff=session.primary_cutoff,
             )
             self.headline.set_metric(primary, ref, trusted=trusted)
         if session.quality is not None:
@@ -630,7 +919,10 @@ class ResultColumn(QWidget):
         self.reps_header.setVisible(bool(seat_offs))
         self.reps.setVisible(bool(seat_offs))
 
-        others = [m for m in session.metrics if primary is None or m.name != primary.name]
+        self.refresh_knees(session)
+
+        shown = {"knee_alignment"} | ({primary.name} if primary is not None else set())
+        others = [m for m in session.metrics if m.name not in shown]
         for i, m in enumerate(others):
             if i:
                 line = QFrame()
@@ -640,6 +932,23 @@ class ResultColumn(QWidget):
             self.measures_layout.addWidget(MeasurementRow(m, trusted=trusted))
         self.measures_header.setVisible(bool(others))
         self.measures.setVisible(bool(others))
+
+    def refresh_knees(self, session: TrialSession) -> None:
+        """The knee card at the threshold on screen (the PT's preview, or the run's own)."""
+        knee = session.knee_judged
+        self.knees.setVisible(knee is not None)
+        if knee is None:
+            return
+        stored = session.knee_metric
+        self.knees.set_metric(
+            knee,
+            trusted=session.knee_reps_trusted,
+            phase_of=session.phase_name,
+            default_threshold=session.knee_default_threshold,
+            report_threshold=(
+                stored.threshold if session.knee_report_differs and stored is not None else "same"
+            ),
+        )
 
     def set_frame(self, t: int) -> None:
         if not self.reps.seat_offs:

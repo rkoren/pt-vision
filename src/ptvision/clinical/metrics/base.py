@@ -28,9 +28,13 @@ class Metric(BaseModel):
     citation: str = ""
     flags: list[str] = Field(default_factory=list)
     per_event: list[float] | None = None
+    event_frames: list[int] | None = None
+    threshold: float | None = None
+    threshold_source: Literal["protocol", "app"] | None = None
+    flagged_events: list[int] | None = None
     note: str | None = None
 
-    _DIGITS: dict[str, int] = {"s": 2, "m/s": 2, "m": 2, "%": 1, "steps/min": 1}
+    _DIGITS: dict[str, int] = {"s": 2, "m/s": 2, "m": 2, "%": 1, "steps/min": 1, "ratio": 2}
 
     def formatted(self) -> str:
         if self.value is None:
@@ -50,6 +54,9 @@ class Metric(BaseModel):
         return f"{v} ± {self.error:.{err_digits}f}"
 
 
+Verdict = Literal["worse", "within_error", "not_worse", "not_compared"]
+
+
 class NormComparison(BaseModel):
     metric: str
     norm_id: str
@@ -61,12 +68,23 @@ class NormComparison(BaseModel):
     statement: str
     citation: str
     applicable: bool = True
+    verdict: Verdict | None = None
+    label: str = ""
+    age_used: int | None = None
+    sex_used: str | None = None
+    age_lo: int | None = None
+    age_hi: int | None = None
+
+    @property
+    def flagged(self) -> bool:
+        """Beyond a published cutoff by more than the measurement error"""
+        return self.statistic == "cutoff" and self.verdict == "worse"
 
 
 @dataclass
 class MetricContext:
-    raw: PoseTrack  # single person, unfiltered
-    track: PoseTrack  # single person, filtered
+    raw: PoseTrack
+    track: PoseTrack
     angles: AngleSeries
     events: Any
     capture: Capture

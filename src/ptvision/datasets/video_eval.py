@@ -403,7 +403,7 @@ def evaluate_trial_camera(
     # the lens metadata these re-encoded videos lack); and the perspective model with the lab's
     # calibration (undistorted keypoints, true camera orientation), which leaves only the
     # keypoints' own error. In between, the lab's camera angle, then its tilt, are swapped in one
-    # at a time, which says what each input of the shipped model costs. [REVIEW]
+    # at a time, which says what each input of the shipped model costs.
     if np.isfinite(res.view_deg):
         res.cos_theta_nominal = round(float(np.cos(np.radians(90.0 - abs(res.view_deg)))), 3)
     est = estimate_view_shoulders(pre.filtered)

@@ -5,9 +5,17 @@
     <div class="label">{{ b.primary.label }} <span class="tier">tier {{ b.primary.tier }}</span></div>
     <div class="value">{{ b.primary.formatted() }}</div>
     {% if b.primary.note %}<div class="meta">{{ b.primary.note }}</div>{% endif %}
+    {% set cut = b.primary_cutoff %}
+    {% if cut and cut.verdict in ("worse", "within_error") %}
+      <p class="flag">{% if cut.verdict == "worse" %}&#9873; {% endif %}{{ cut.statement }} For clinical review.<br>
+      <span class="meta">Cutoff: {{ cut.citation }}</span></p>
+    {% endif %}
     {% if b.primary_norm %}
       <p style="margin:10px 0 0">{{ b.primary_norm.statement }}<br>
       <span class="meta">Reference: {{ b.primary_norm.citation }}</span></p>
+    {% endif %}
+    {% if cut and cut.verdict not in ("worse", "within_error") %}
+      <p class="meta" style="margin:6px 0 0">{{ cut.statement }}{% if cut.applicable %} Cutoff: {{ cut.citation }}{% endif %}</p>
     {% endif %}
     {% if b.primary.flags %}<p class="meta">Notes: {{ b.primary.flags | join("; ") }}</p>{% endif %}
   </div>
@@ -18,7 +26,7 @@
     <tr><th>measure</th><th>value</th><th>error</th><th>n</th><th>tier</th><th>per repetition</th></tr>
     {% for m in b.metrics %}
     <tr>
-      <td>{{ m.label }}{% if m.side %} <span class="meta">({{ m.side }})</span>{% endif %}</td>
+      <td>{{ m.label }}{% if m.side %} <span class="meta">({{ m.side }})</span>{% endif %}{% if m.note %}<div class="meta">{{ m.note }}</div>{% endif %}</td>
       <td class="num">{{ m.formatted() }}</td>
       <td class="meta">{% if m.error is not none %}{{ m.error_kind }}{% endif %}</td>
       <td class="num">{{ m.n_events if m.n_events is not none else "" }}</td>

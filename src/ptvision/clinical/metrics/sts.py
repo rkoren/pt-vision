@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from itertools import pairwise
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -24,7 +25,7 @@ CITE_ANGLES = (
     "Error: RMSE against lab motion capture at force-plate seat-offs, phones 20-30° off the side "
     "(OpenCap LabValidation, Uhlrich et al. 2023; notebooks/validation.ipynb)."
 )
-# [REVIEW] the ± of each angle metric: in the eval-video summary.json, by_view["70"]
+# the ± of each angle metric: in the eval-video summary.json, by_view["70"]
 # <metric>_shipped_rmse median (the protocol's shoulder stretch), evaluated 2026-10-30 (UTC)
 ANGLE_RMSE_DEG = {
     "knee_flexion_at_seat_off": 10.7,
@@ -251,3 +252,110 @@ def knee_flexion_at_seat_off(ctx: MetricContext) -> Metric:
     ev = _events(ctx)
     vals = _angle_at(ctx, "knee_flexion", [r.seat_off for r in ev.reps])
     return _angle_metric("knee_flexion_at_seat_off", vals, ctx.angles.side)
+
+
+# Knee caving
+# For v1: one phone turned roughly 30° toward the front.
+# No threshold by default, on our own clips healthy repetitions read about 1.3 seated, about 1.0
+# standing, and dip to about 0.8-0.95 rising and lower in early descent, so a placeholder would
+# flag healthy movement. The protocol's params.min_ratio turns the flag on once the PT sets it.
+CITE_KNEES = (
+    "Knee-to-ankle separation ratio from 2D video (as in Mizner RL et al. Clin J Sport Med "
+    "2012;22(3):221-227). Not yet validated for sit-to-stand or for this camera placement; no "
+    "flag until a threshold is set with the PT."
+)
+
+
+def _rep_list(reps: list[int]) -> str:
+    """ "2", "2 and 4", "1, 3 and 5" (1-based)."""
+    names = [str(r + 1) for r in reps]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+ThresholdSource = Literal["protocol", "app"]
+
+
+@dataclass(frozen=True)
+class KneeVerdict:
+    flagged: list[int] | None  # 0-based repetitions below the threshold; None when there is none
+    headline: str
+    rule: str
+
+    @property
+    def note(self) -> str:
+        return f"{self.headline} {self.rule}".strip()
+
+
+def knee_verdict(
+    per: list[float], min_ratio: float | None, source: str = "protocol"
+) -> KneeVerdict:
+    """Which repetitions are flagged at a threshold, and the sentence saying so. The
+    metric and the app's live preview both call this, so a threshold the PT tries on screen judges
+    exactly as a re-analysis would: on the stored, rounded per-repetition values."""
+    if min_ratio is None:
+        return KneeVerdict(None, "No threshold set yet (to be set with the PT); not flagged.", "")
+    flagged = [i for i, v in enumerate(per) if round(v, 2) < min_ratio]
+    below = f"knees closer than {min_ratio:.0%} of the ankle width"
+    rule = (
+        f"Threshold set in the app: {below}. Not yet validated."
+        if source == "app"
+        else f"Provisional threshold, not yet validated: {below}."
+    )
+    if flagged:
+        word = "reps" if len(flagged) > 1 else "rep"
+        return KneeVerdict(
+            flagged, f"The knees came together in {word} {_rep_list(flagged)}.", rule
+        )
+    headline = (
+        f"No repetition of {len(per)} came below the threshold, which is not yet validated, so "
+        "this is not a clearance."
+    )
+    return KneeVerdict(flagged, headline, rule)
+
+
+@register_metric(
+    "knee_alignment",
+    version="0.1.0",
+    tier=3,
+    label="Lowest knee separation (share of ankle width)",
+    units="ratio",
+    citation=CITE_KNEES,
+)
+def knee_alignment(ctx: MetricContext) -> Metric:
+    """The lowest knee-to-ankle separation ratio over the repetitions (both legs, from the
+    skeleton as filmed). per_event holds each repetition's lowest value, event_frames the frame
+    it happened. With params.min_ratio set, flagged_events lists the repetitions below it (judged
+    on the stored, rounded values, so every screen agrees). The value is None, with the reason in
+    `note`, when the knees cannot be judged."""
+    from ptvision.kinematics.knees import knee_alignment as measure
+
+    ev = _events(ctx)
+    raw = ctx.params.get("min_ratio")
+    min_ratio = float(raw) if raw is not None else None
+    source: ThresholdSource = (
+        "app" if "min_ratio" in ctx.params.get("overridden", ()) else "protocol"
+    )
+    ka = measure(ctx.track, list(ev.reps))
+    if not ka.assessable:
+        return _make(
+            "knee_alignment",
+            value=None,
+            side="bilateral",
+            note=f"Knees not assessed: {ka.reason}.",
+            flags=[f"knees not assessed: {ka.reason}"],
+        )
+    per = [round(r.lowest, 2) for r in ka.reps]
+    v = knee_verdict(per, min_ratio, source)
+    return _make(
+        "knee_alignment",
+        value=min(per) if per else None,
+        n_events=len(per),
+        side="bilateral",
+        per_event=per,
+        event_frames=[r.frame for r in ka.reps],
+        threshold=min_ratio,
+        threshold_source=source if min_ratio is not None else None,
+        flagged_events=v.flagged,
+        note=v.note,
+        flags=[v.headline] if v.flagged else [],
+    )

@@ -1,4 +1,4 @@
-"""[REVIEW] Playback controls under the video, after the iPhone result screen.
+"""Playback controls under the video, after the iPhone result screen.
 
 A scrubber with the movement phases drawn on its track and a numbered chip at each seat-off, then
 step back, play/pause, step forward, the time, and a 1× / ½× / ¼× speed button. Every control

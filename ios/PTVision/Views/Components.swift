@@ -1,4 +1,4 @@
-// [REVIEW] Shared drawing: the sit-to-stand scene, skeleton, and small UI pieces.
+// Shared drawing: the sit-to-stand scene, skeleton, and small UI pieces.
 
 import SwiftUI
 
