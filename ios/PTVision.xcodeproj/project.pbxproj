@@ -28,19 +28,19 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		0527F6DA7AAE68FC57BABFEA /* yolox_tiny.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = yolox_tiny.onnx; sourceTree = "<group>"; };
+		0527F6DA7AAE68FC57BABFEA /* yolox_tiny.onnx */ = {isa = PBXFileReference; path = yolox_tiny.onnx; sourceTree = "<group>"; };
 		11805390E33734181B37DC1F /* ProcessingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessingView.swift; sourceTree = "<group>"; };
-		1B216AC945E5852E7C43E4F1 /* PTVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PTVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1B216AC945E5852E7C43E4F1 /* PTVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PTVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2263B1F43E42CAFA02636E37 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		263B6D74C4FE0FB85ADCD322 /* PoseEstimators.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseEstimators.swift; sourceTree = "<group>"; };
-		2C54DBEDF03B3498229C2F1B /* rtmpose_s_halpe26.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = rtmpose_s_halpe26.onnx; sourceTree = "<group>"; };
+		2C54DBEDF03B3498229C2F1B /* rtmpose_s_halpe26.onnx */ = {isa = PBXFileReference; path = rtmpose_s_halpe26.onnx; sourceTree = "<group>"; };
 		3C91438482D7D4BF26DA79BF /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
 		47D1F04CDFB52DA336263A32 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
-		4B1068EBC0BB88C123318D7C /* sports2d_demo_2s.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = sports2d_demo_2s.mp4; sourceTree = "<group>"; };
+		4B1068EBC0BB88C123318D7C /* sports2d_demo_2s.mp4 */ = {isa = PBXFileReference; path = sports2d_demo_2s.mp4; sourceTree = "<group>"; };
 		4B3F7B4788F8283A3E5A429B /* ReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportView.swift; sourceTree = "<group>"; };
 		7AFCC9E9E5C97462EDB895F0 /* SampleTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleTrial.swift; sourceTree = "<group>"; };
 		817359201F8A6CDDE94030F1 /* PTVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTVisionApp.swift; sourceTree = "<group>"; };
-		8C2E6420905E4FB52FE5F2D8 /* sts_side.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = sts_side.mp4; sourceTree = "<group>"; };
+		8C2E6420905E4FB52FE5F2D8 /* sts_side.mp4 */ = {isa = PBXFileReference; path = sts_side.mp4; sourceTree = "<group>"; };
 		9716245460B1A3D8CFFDD578 /* StartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartView.swift; sourceTree = "<group>"; };
 		9DA87EAAEC1F522257C2A180 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B003053330160CF2B6EA7966 /* PoseFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseFrame.swift; sourceTree = "<group>"; };
@@ -236,13 +236,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = 29E59HU5K7;
 				INFOPLIST_FILE = PTVision/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.rkoren.ptvision;
+				PRODUCT_BUNDLE_IDENTIFIER = com.piramsingh.ptvision;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -253,13 +252,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				DEVELOPMENT_TEAM = 29E59HU5K7;
 				INFOPLIST_FILE = PTVision/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.rkoren.ptvision;
+				PRODUCT_BUNDLE_IDENTIFIER = com.piramsingh.ptvision;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

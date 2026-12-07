@@ -12,7 +12,6 @@ from ptvision.clinical.metrics.base import Metric, NormComparison
 from ptvision.files import write_json
 from ptvision.quality.checks import QualityReport
 
-
 DISCLAIMER = (
     "ptvision reports measurements from video against published reference values with their known "
     "measurement error. A flag means a measurement is beyond a published cutoff by more than that "
